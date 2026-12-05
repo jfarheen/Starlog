@@ -1,0 +1,268 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Starlog</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Young+Serif&family=Figtree:wght@400;600&display=swap" rel="stylesheet">
+<style>
+  :root {
+    --ink: #14172b;
+    --dusk: #262046;
+    --butter: #f6e7b4;
+    --moss: #6fc2ad;
+    --lilac: #b9a7e8;
+    --rose: #f0a3b8;
+    --text: #e9e6f5;
+  }
+  :root { padding-top: env(safe-area-inset-top, 0px); padding-bottom: env(safe-area-inset-bottom, 0px); }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    min-height: 100vh;
+    background: radial-gradient(ellipse at 50% 120%, var(--dusk), var(--ink) 65%);
+    color: var(--text);
+    font-family: "Figtree", system-ui, sans-serif;
+    display: flex;
+    flex-direction: column;
+  }
+  header { padding: 28px 24px 8px; max-width: 760px; }
+  h1 { font-family: "Young Serif", Georgia, serif; font-weight: 400; font-size: clamp(2rem, 6vw, 3.2rem); margin: 0 0 6px; color: var(--butter); }
+  header p { margin: 0; opacity: .75; max-width: 46ch; line-height: 1.5; }
+  form { display: flex; flex-wrap: wrap; gap: 10px; padding: 16px 24px; }
+  input, select, button { font: inherit; border-radius: 8px; border: 1px solid #ffffff30; background: #ffffff10; color: var(--text); padding: 10px 12px; }
+  input { flex: 1 1 240px; }
+  select option { color: #111; }
+  button { background: var(--butter); color: var(--ink); font-weight: 600; border: none; cursor: pointer; }
+  button:hover { background: #fff3c9; }
+  :focus-visible { outline: 2px solid var(--lilac); outline-offset: 2px; }
+  main { flex: 1; position: relative; min-height: 380px; }
+  canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+  #tip {
+    position: fixed; pointer-events: none; opacity: 0; transition: opacity .12s;
+    background: var(--ink); border: 1px solid #ffffff30; padding: 8px 10px; border-radius: 8px;
+    font-size: .85rem; max-width: 220px;
+  }
+  #tip small { display: block; opacity: .6; margin-top: 2px; }
+  #empty { position: absolute; inset: 0; display: grid; place-items: center; text-align: center; opacity: .55; pointer-events: none; padding: 20px; }
+  footer { display: flex; flex-wrap: wrap; gap: 18px; padding: 12px 24px 20px; font-size: .9rem; }
+  footer span::before { content: ""; display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 7px; background: var(--c); }
+  footer button { margin-left: auto; background: transparent; color: var(--text); border: 1px solid #ffffff30; padding: 4px 10px; font-weight: 400; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Starlog</h1>
+  <p>Finish something small, give it a star. Stars of the same kind join up into constellations as the weeks go by.</p>
+</header>
+
+<form id="form">
+  <input id="what" placeholder="What did you get done?" maxlength="60" required aria-label="What did you get done?">
+  <select id="kind" aria-label="Kind">
+    <option value="body">Body</option>
+    <option value="mind">Mind</option>
+    <option value="people">People</option>
+  </select>
+  <button type="submit">Add star</button>
+</form>
+
+<main>
+  <canvas id="sky"></canvas>
+  <div id="empty">Your sky is empty.<br>Add the first thing you finished today.</div>
+</main>
+<div id="tip"></div>
+
+<footer id="legend"></footer>
+
+<script>
+// ---- setup ----------------------------------------------------------
+const KINDS = {
+  body:   { label: "Body",   color: "#6fc2ad" },
+  mind:   { label: "Mind",   color: "#b9a7e8" },
+  people: { label: "People", color: "#f0a3b8" }
+};
+const KEY = "starlog.v1";
+const reduceMotion = matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+const canvas = document.getElementById("sky");
+const ctx = canvas.getContext("2d");
+const tip = document.getElementById("tip");
+let W = 0, H = 0;
+let stars = load();
+let dust = [];           // faint background specks, purely decorative
+let hovered = null;
+
+function load() {
+  try { return JSON.parse(localStorage.getItem(KEY)) || []; }
+  catch (e) { return []; }   // storage blocked or corrupted, start fresh
+}
+function save() {
+  try { localStorage.setItem(KEY, JSON.stringify(stars)); } catch (e) { /* ignore */ }
+}
+
+// ---- layout ---------------------------------------------------------
+function resize() {
+  const dpr = window.devicePixelRatio || 1;
+  const box = canvas.getBoundingClientRect();
+  W = box.width; H = box.height;
+  canvas.width = W * dpr;
+  canvas.height = H * dpr;
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  dust = Array.from({ length: 70 }, () => ({
+    x: Math.random() * W, y: Math.random() * H, r: Math.random() * 0.9 + 0.2
+  }));
+  if (reduceMotion) draw(0);
+}
+window.addEventListener("resize", resize);
+
+// pick a spot that isn't right on top of an existing star
+function findSpot() {
+  let best = null, bestDist = -1;
+  for (let i = 0; i < 25; i++) {
+    const p = { x: 0.06 + Math.random() * 0.88, y: 0.08 + Math.random() * 0.84 };
+    const nearest = Math.min(1, ...stars.map(s => Math.hypot(s.x - p.x, s.y - p.y)));
+    if (nearest > bestDist) { best = p; bestDist = nearest; }
+  }
+  return best;
+}
+
+// ---- drawing --------------------------------------------------------
+function draw(t) {
+  ctx.clearRect(0, 0, W, H);
+
+  ctx.fillStyle = "#ffffff";
+  for (const d of dust) {
+    ctx.globalAlpha = 0.25;
+    ctx.beginPath(); ctx.arc(d.x, d.y, d.r, 0, 6.283); ctx.fill();
+  }
+
+  // constellation lines, one polyline per kind, in the order stars were added
+  for (const k in KINDS) {
+    const group = stars.filter(s => s.kind === k);
+    if (group.length < 2) continue;
+    ctx.strokeStyle = KINDS[k].color;
+    ctx.globalAlpha = 0.28;
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    group.forEach((s, i) => {
+      const x = s.x * W, y = s.y * H;
+      i ? ctx.lineTo(x, y) : ctx.moveTo(x, y);
+    });
+    ctx.stroke();
+  }
+
+  for (const s of stars) {
+    const twinkle = reduceMotion ? 1 : 0.75 + 0.25 * Math.sin(t / 700 + s.phase);
+    const x = s.x * W, y = s.y * H;
+    const size = (s === hovered ? 6 : 4) * twinkle;
+    const color = KINDS[s.kind].color;
+
+    // soft glow
+    const g = ctx.createRadialGradient(x, y, 0, x, y, size * 4);
+    g.addColorStop(0, color + "aa");
+    g.addColorStop(1, color + "00");
+    ctx.globalAlpha = 1;
+    ctx.fillStyle = g;
+    ctx.beginPath(); ctx.arc(x, y, size * 4, 0, 6.283); ctx.fill();
+
+    // four-point sparkle
+    ctx.fillStyle = "#fff6d6";
+    ctx.beginPath();
+    for (let i = 0; i < 8; i++) {
+      const r = i % 2 ? size * 0.45 : size * 1.6;
+      const a = (i * Math.PI) / 4;
+      ctx.lineTo(x + Math.cos(a) * r, y + Math.sin(a) * r);
+    }
+    ctx.closePath(); ctx.fill();
+  }
+  ctx.globalAlpha = 1;
+}
+
+function loop(t) {
+  draw(t);
+  requestAnimationFrame(loop);
+}
+
+// ---- interaction ----------------------------------------------------
+function starAt(mx, my) {
+  let hit = null, best = 16;
+  for (const s of stars) {
+    const d = Math.hypot(s.x * W - mx, s.y * H - my);
+    if (d < best) { best = d; hit = s; }
+  }
+  return hit;
+}
+
+canvas.addEventListener("mousemove", e => {
+  const box = canvas.getBoundingClientRect();
+  hovered = starAt(e.clientX - box.left, e.clientY - box.top);
+  canvas.style.cursor = hovered ? "pointer" : "default";
+  if (hovered) {
+    const day = new Date(hovered.when).toLocaleDateString(undefined, { month: "short", day: "numeric" });
+    tip.innerHTML = "";
+    tip.append(hovered.text);
+    const small = document.createElement("small");
+    small.textContent = day + " · click to remove";
+    tip.append(small);
+    tip.style.left = e.clientX + 14 + "px";
+    tip.style.top = e.clientY + 14 + "px";
+    tip.style.opacity = 1;
+  } else {
+    tip.style.opacity = 0;
+  }
+  if (reduceMotion) draw(0);
+});
+canvas.addEventListener("mouseleave", () => { hovered = null; tip.style.opacity = 0; });
+
+canvas.addEventListener("click", () => {
+  if (!hovered) return;
+  stars = stars.filter(s => s !== hovered);
+  hovered = null; tip.style.opacity = 0;
+  refresh();
+});
+
+document.getElementById("form").addEventListener("submit", e => {
+  e.preventDefault();
+  const input = document.getElementById("what");
+  const text = input.value.trim();
+  if (!text) return;
+  const spot = findSpot();
+  stars.push({
+    text, kind: document.getElementById("kind").value,
+    x: spot.x, y: spot.y, when: Date.now(), phase: Math.random() * 6.283
+  });
+  input.value = "";
+  input.focus();
+  refresh();
+});
+
+// ---- legend + housekeeping -----------------------------------------
+function refresh() {
+  save();
+  document.getElementById("empty").style.display = stars.length ? "none" : "grid";
+  const legend = document.getElementById("legend");
+  legend.innerHTML = "";
+  for (const k in KINDS) {
+    const n = stars.filter(s => s.kind === k).length;
+    const span = document.createElement("span");
+    span.style.setProperty("--c", KINDS[k].color);
+    span.textContent = KINDS[k].label + ": " + n;
+    legend.append(span);
+  }
+  const clear = document.createElement("button");
+  clear.textContent = "Clear sky";
+  clear.onclick = () => {
+    if (stars.length && confirm("Remove all " + stars.length + " stars?")) { stars = []; refresh(); }
+  };
+  legend.append(clear);
+  if (reduceMotion) draw(0);
+}
+
+resize();
+refresh();
+if (!reduceMotion) requestAnimationFrame(loop);
+</script>
+</body>
+</html>
